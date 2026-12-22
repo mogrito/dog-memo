@@ -23,7 +23,7 @@ final class DogView: NSView {
     private var frames: [CGImage] = []
     static let faces = [("웃음", "smile"), ("슬픔", "sad"), ("째림", "glare")]
     /// 고른 표정의 faces 순서
-    var face = 0 { didSet { if face != oldValue { frames = []; loadFrames() } } }
+    var face = 0 { didSet { loadFrames() } }
     private var frameIndex = 0
     private var mirrored = false
     /// 창이 놓인 픽셀과 실제 위치의 차이. 1픽셀보다 작은 이동 표현
@@ -36,24 +36,44 @@ final class DogView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// 화면에 나올 크기로 줄인 그림만 메모리에 보관하고 원본은 해제
+    /// 준비 중이거나 준비한 그림의 표정과 크기
+    private var wanted = ""
+
+    /// 그림을 뒤에서 준비하고 끝나면 교체. 준비하는 동안은 이전 그림으로 계속 동작
     func loadFrames() {
-        let scale = window?.backingScaleFactor ?? 2
-        let w = Int(bounds.width * scale), h = Int(bounds.height * scale)
-        guard w != frames.first?.width,
-              let url = Bundle.main.url(forResource: "dog-" + Self.faces[face].1, withExtension: "png"),
+        guard let scale = window?.backingScaleFactor else { return }
+        let w = Int(bounds.width * scale), h = Int(bounds.height * scale), name = "dog-" + Self.faces[face].1
+        let key = "\(name) \(w)"
+        guard key != wanted else { return }
+        wanted = key
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let made = Self.makeFrames(name, w, h)
+            DispatchQueue.main.async {
+                guard let self, self.wanted == key, !made.isEmpty else { return }
+                self.frames = made
+                self.update()
+            }
+        }
+    }
+
+    /// 화면에 나올 크기로 시트를 한 번에 줄인 뒤 한 장씩 분리. 원본은 해제
+    private static func makeFrames(_ name: String, _ w: Int, _ h: Int) -> [CGImage] {
+        let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let sheet = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
-              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return }
-        frames = (0..<DogBrain.frameCount).compactMap { i in
-            guard let cell = sheet.cropping(to: CGRect(x: i % 8 * 216, y: i / 8 * 189, width: 216, height: 189)),
-                  let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
-            context.interpolationQuality = .high
-            context.draw(cell, in: CGRect(x: 0, y: 0, width: w, height: h))
-            return context.makeImage()
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return [] }
+        let rows = sheet.height / 189, line = w * 8 * 4
+        guard let small = CGContext(data: nil, width: w * 8, height: h * rows, bitsPerComponent: 8, bytesPerRow: line, space: space, bitmapInfo: info),
+              let from = small.data else { return [] }
+        small.interpolationQuality = .high
+        small.draw(sheet, in: CGRect(x: 0, y: 0, width: w * 8, height: h * rows))
+        return (0..<DogBrain.frameCount).compactMap { i in
+            guard let one = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: info),
+                  let to = one.data else { return nil }
+            for y in 0..<h { memcpy(to + y * w * 4, from + (i / 8 * h + y) * line + i % 8 * w * 4, w * 4) }
+            return one.makeImage()
         }
-        update()
     }
 
     override func viewDidChangeBackingProperties() {

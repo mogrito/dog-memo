@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -21,7 +22,9 @@ namespace DogMemo
         private readonly MemoStore store;
         private readonly DogBrain brain = new DogBrain();
         private readonly MemoWindow memo;
-        private readonly BitmapSource[] frames = new BitmapSource[DogBrain.FrameCount];
+        private BitmapSource[] frames;
+        /// <summary>준비 중이거나 준비한 그림의 표정과 크기</summary>
+        private string wanted;
         private readonly Image image = new Image { Stretch = Stretch.Fill };
         private readonly ScaleTransform mirror = new ScaleTransform(1, 1);
         /// <summary>창이 놓인 픽셀과 실제 위치의 차이. 1픽셀보다 작은 이동 표현</summary>
@@ -83,29 +86,47 @@ namespace DogMemo
             Application.Current.Exit += (s, e) => tray.Dispose();
         }
 
-        /// <summary>화면에 나올 크기로 줄인 그림만 메모리에 보관하고 원본은 해제</summary>
+        /// <summary>그림을 뒤에서 준비하고 끝나면 교체. 준비하는 동안은 이전 그림으로 계속 동작</summary>
         private void LoadFrames()
         {
             double scale = DpiScale;
-            int w = (int)Math.Round(Width * scale), h = (int)Math.Round(Height * scale), stride = w * 4;
-            using (Stream stream = typeof(DogWindow).Assembly.GetManifestResourceStream("dog-" + Faces[face][1] + ".png"))
+            int w = (int)Math.Round(Width * scale), h = (int)Math.Round(Height * scale);
+            string name = "dog-" + Faces[face][1] + ".png", key = name + " " + w;
+            if (key == wanted) return;
+            wanted = key;
+            Task.Run(() =>
+            {
+                BitmapSource[] made = MakeFrames(name, w, h);
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (wanted != key) return;
+                    frames = made;
+                    shown = -1;
+                }));
+            });
+        }
+
+        /// <summary>화면에 나올 크기로 시트를 한 번에 줄인 뒤 한 장씩 분리. 원본은 해제</summary>
+        private static BitmapSource[] MakeFrames(string name, int w, int h)
+        {
+            using (Stream stream = typeof(DogWindow).Assembly.GetManifestResourceStream(name))
             {
                 BitmapSource sheet = BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                int rows = sheet.PixelHeight / 189, stride = w * 4;
+                // 투명한 가장자리에 검은 테가 생기지 않도록 투명도를 곱한 형식으로 바꾼 뒤 축소
+                var ready = new FormatConvertedBitmap(sheet, PixelFormats.Pbgra32, null, 0);
+                var small = new CachedBitmap(new TransformedBitmap(ready, new ScaleTransform(w * 8.0 / sheet.PixelWidth, (double)h * rows / sheet.PixelHeight)),
+                    BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                var made = new BitmapSource[DogBrain.FrameCount];
                 var pixels = new byte[stride * h];
-                for (int i = 0; i < frames.Length; i++)
+                for (int i = 0; i < made.Length; i++)
                 {
-                    var visual = new DrawingVisual();
-                    RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
-                    using (DrawingContext canvas = visual.RenderOpen())
-                        canvas.DrawImage(new CroppedBitmap(sheet, new Int32Rect(i % 8 * 216, i / 8 * 189, 216, 189)), new Rect(0, 0, w, h));
-                    var target = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
-                    target.Render(visual);
-                    target.CopyPixels(pixels, stride, 0);
-                    frames[i] = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, pixels, stride);
-                    frames[i].Freeze();
+                    small.CopyPixels(new Int32Rect(i % 8 * w, i / 8 * h, w, h), pixels, stride, 0);
+                    made[i] = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, pixels, stride);
+                    made[i].Freeze();
                 }
+                return made;
             }
-            shown = -1;
         }
 
         protected override void OnSourceInitialized(EventArgs e)
@@ -145,7 +166,7 @@ namespace DogMemo
             brain.Pace = DogBrain.PaceFor(Width, scale);
             for (int i = 0; i < count; i++)
                 brain.Step(area.Left, area.Top, area.Right, area.Bottom, Width, Height, memo.IsVisible);
-            if (brain.Frame != shown)
+            if (frames != null && brain.Frame != shown)
             {
                 shown = brain.Frame;
                 image.Source = frames[shown];

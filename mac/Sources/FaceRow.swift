@@ -37,7 +37,7 @@ final class FaceRow: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func pick(_ sender: NSButton) {
-        onPick(sender.tag)
         enclosingMenuItem?.menu?.cancelTracking()
+        onPick(sender.tag)
     }
 }
