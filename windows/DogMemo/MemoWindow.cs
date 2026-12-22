@@ -180,18 +180,24 @@ namespace DogMemo
             };
             DockPanel.SetDock(left, System.Windows.Controls.Dock.Left);
             DockPanel.SetDock(right, System.Windows.Controls.Dock.Right);
-            Button gear = null;
-            gear = Flat(new TextBlock { Text = "\uE713", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 14 },
-                () => SettingsRequested(gear));
-            gear.ToolTip = "설정";
-            System.Windows.Automation.AutomationProperties.SetName(gear, "설정");
-            gear.VerticalAlignment = VerticalAlignment.Center;
-            DockPanel.SetDock(gear, System.Windows.Controls.Dock.Right);
-            bar.Children.Add(gear);
+            // 오른쪽 끝부터 닫기, 설정 순서로 배치
+            bar.Children.Add(Icon("\uE711", "닫기", 12, button => HideMemo()));
+            bar.Children.Add(Icon("\uE713", "설정", 14, button => SettingsRequested(button)));
             bar.Children.Add(left);
             bar.Children.Add(right);
             Dock(handle, System.Windows.Controls.Dock.Top);
             Dock(new Border { Height = 1, Background = Line }, System.Windows.Controls.Dock.Top);
+        }
+
+        private static Button Icon(string glyph, string name, double size, Action<Button> action)
+        {
+            Button button = null;
+            button = Flat(new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = size }, () => action(button));
+            button.ToolTip = name;
+            System.Windows.Automation.AutomationProperties.SetName(button, name);
+            button.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(button, System.Windows.Controls.Dock.Right);
+            return button;
         }
 
         private void RenderList()

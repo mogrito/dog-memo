@@ -27,8 +27,10 @@ namespace DogMemo
         private string wanted;
         private readonly Image image = new Image { Stretch = Stretch.Fill };
         private readonly ScaleTransform mirror = new ScaleTransform(1, 1);
-        /// <summary>창이 놓인 픽셀과 실제 위치의 차이. 1픽셀보다 작은 이동 표현</summary>
+        /// <summary>그리는 창 안에서 강아지의 위치</summary>
         private readonly TranslateTransform shift = new TranslateTransform();
+        /// <summary>강아지를 그리는 화면 폭의 투명 창. 걷는 동안 움직이지 않고 클릭은 통과</summary>
+        private Window stage;
         private TimeSpan last;
         private double pending;
         private readonly WF.NotifyIcon tray = new WF.NotifyIcon();
@@ -47,7 +49,8 @@ namespace DogMemo
             Title = "메모";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
-            Background = Brushes.Transparent;
+            // 클릭과 끌기만 받는 창. 완전히 투명하면 클릭이 통과하므로 보이지 않을 만큼만 채움
+            Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
             ResizeMode = ResizeMode.NoResize;
             Topmost = true;
             ShowInTaskbar = false;
@@ -56,7 +59,6 @@ namespace DogMemo
             image.RenderTransformOrigin = new Point(0.5, 0.5);
             image.RenderTransform = new TransformGroup { Children = { mirror, shift } };
             RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
-            Content = image;
             Resize(Settings.Get("Width", 80));
 
             Rect area = SystemParameters.WorkArea;
@@ -133,9 +135,35 @@ namespace DogMemo
         {
             base.OnSourceInitialized(e);
             // 눌러도 쓰던 창의 포커스를 뺏지 않고 Alt+Tab 목록에서 제외
-            const int ExStyle = -20, NoActivate = 0x08000000, ToolWindow = 0x80;
-            IntPtr handle = new WindowInteropHelper(this).Handle;
-            SetWindowLong(handle, ExStyle, GetWindowLong(handle, ExStyle) | NoActivate | ToolWindow);
+            const int NoActivate = 0x08000000, ToolWindow = 0x80, ClickThrough = 0x20;
+            AddStyle(this, NoActivate | ToolWindow);
+
+            var floor = new Canvas();
+            floor.Children.Add(image);
+            stage = new Window
+            {
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = null,
+                ResizeMode = ResizeMode.NoResize,
+                Topmost = true,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                Focusable = false,
+                IsHitTestVisible = false,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = Left, Top = Top, Width = Width, Height = Height,
+                Content = floor
+            };
+            stage.SourceInitialized += (s, a) => AddStyle(stage, NoActivate | ToolWindow | ClickThrough);
+            stage.Show();
+        }
+
+        private static void AddStyle(Window window, int style)
+        {
+            const int ExStyle = -20;
+            IntPtr handle = new WindowInteropHelper(window).Handle;
+            SetWindowLong(handle, ExStyle, GetWindowLong(handle, ExStyle) | style);
         }
 
         private double DpiScale => VisualTreeHelper.GetDpi(this).DpiScaleX;
@@ -173,10 +201,14 @@ namespace DogMemo
             }
             mirror.ScaleX = brain.FacingLeft ? -1 : 1;
             double x = Math.Floor(brain.X * scale + 0.001) / scale, y = Math.Floor(brain.Y * scale + 0.001) / scale;
-            bool held = brain.State == DogState.Held;
-            shift.X = held ? 0 : brain.X - x;
-            shift.Y = held ? 0 : brain.Y - y;
-            if (held || (Left == x && Top == y)) return;
+            // 위아래로 움직이거나 모니터가 바뀔 때만 그리는 창 이동
+            double left = area.Left - Width, wide = area.Width + Width * 2;
+            if (stage.Left != left) stage.Left = left;
+            if (stage.Width != wide) stage.Width = wide;
+            if (stage.Top != y) stage.Top = y;
+            if (stage.Height != Height) stage.Height = Height;
+            shift.X = brain.X - left;
+            if (brain.State == DogState.Held || (Left == x && Top == y)) return;
             Left = x;
             Top = y;
             PlaceMemo();
@@ -186,6 +218,8 @@ namespace DogMemo
         {
             Width = width;
             Height = width * 0.875;
+            image.Width = Width;
+            image.Height = Height;
             LoadFrames();
         }
 

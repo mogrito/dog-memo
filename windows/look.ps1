@@ -72,6 +72,16 @@ $face.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invo
 Start-Sleep 3
 if ($p.HasExited -or (Get-ItemProperty 'HKCU:\Software\DogMemo').Face -ne 2) { throw '표정이 바뀌지 않음' }
 Shot '5-face'
+# 닫기 버튼을 누르면 메모 창이 사라지고 앱은 계속 실행되는지 확인
+$byClose = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), '닫기'
+function Find-Close { foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $byId)) { $w.FindFirst('Descendants', $byClose) } }
+$close = Find-Close | Select-Object -First 1
+if (-not $close) { throw '닫기 버튼을 찾지 못함' }
+$close.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+Start-Sleep 2
+if ($p.HasExited) { throw '닫기를 누르자 앱이 종료됨' }
+if (Find-Close) { throw '닫기를 눌러도 메모 창이 남음' }
+Shot '6-closed'
 Stop-Process -Id $p.Id; Start-Sleep 1
 
 # 시계 옆 숨김 목록을 펼친 모습

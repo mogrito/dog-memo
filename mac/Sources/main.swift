@@ -2,7 +2,7 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
-/// 화면을 돌아다니는 강아지
+/// 화면을 돌아다니는 강아지. 이 뷰는 클릭과 끌기만 받고, 그림은 화면 폭의 고정된 창에 표시
 final class DogView: NSView {
     var onClick: () -> Void = {}
     var onPickUp: () -> Void = {}
@@ -19,22 +19,15 @@ final class DogView: NSView {
     override func accessibilityLabel() -> String? { "메모 열기" }
     override func accessibilityPerformPress() -> Bool { onClick(); return true }
 
-    private let art = CALayer()
+    let art = CALayer()
     private var frames: [CGImage] = []
     static let faces = [("웃음", "smile"), ("슬픔", "sad"), ("째림", "glare")]
     /// 고른 표정의 faces 순서
     var face = 0 { didSet { loadFrames() } }
     private var frameIndex = 0
     private var mirrored = false
-    /// 창이 놓인 픽셀과 실제 위치의 차이. 1픽셀보다 작은 이동 표현
-    private var shift = CGPoint.zero
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layer?.addSublayer(art)
-    }
-    required init?(coder: NSCoder) { fatalError() }
+    /// 그림이 놓일 가운데 위치
+    private var center = CGPoint.zero
 
     /// 준비 중이거나 준비한 그림의 표정과 크기
     private var wanted = ""
@@ -81,9 +74,9 @@ final class DogView: NSView {
         loadFrames()
     }
 
-    func show(frame: Int, mirrored: Bool, shift: CGPoint) {
-        guard frame != frameIndex || mirrored != self.mirrored || shift != self.shift else { return }
-        self.shift = shift
+    func show(frame: Int, mirrored: Bool, center: CGPoint) {
+        guard frame != frameIndex || mirrored != self.mirrored || center != self.center else { return }
+        self.center = center
         frameIndex = frame
         self.mirrored = mirrored
         update()
@@ -93,8 +86,8 @@ final class DogView: NSView {
         guard frames.indices.contains(frameIndex) else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        art.setAffineTransform(.identity)
-        art.frame = bounds.offsetBy(dx: shift.x, dy: shift.y)
+        art.bounds = bounds
+        art.position = center
         art.contents = frames[frameIndex]
         art.setAffineTransform(CGAffineTransform(scaleX: mirrored ? -1 : 1, y: 1))
         CATransaction.commit()
@@ -177,6 +170,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var activity: NSObjectProtocol?
     private var lastTime = 0.0, pending = 0.0
     private var dog: NSPanel!
+    /// 강아지를 그리는 화면 폭의 투명 창. 걷는 동안 움직이지 않고 클릭은 통과
+    private var stage: NSPanel!
     private var dogView: DogView!
     private var panel: MemoPanel!
     private var panelMoved = false
@@ -230,6 +225,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         dogView.makeMenu = { [weak self] in self?.menu() ?? NSMenu() }
         dog.contentView = dogView
+        // 보이는 것이 없는 창에서도 클릭 받기
+        dog.ignoresMouseEvents = false
+        stage = NSPanel(contentRect: NSRect(origin: dog.frame.origin, size: dogSize),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        float(stage)
+        stage.hasShadow = false
+        stage.ignoresMouseEvents = true
+        let floor = NSView(frame: NSRect(origin: .zero, size: dogSize))
+        floor.wantsLayer = true
+        stage.contentView = floor
+        floor.layer?.addSublayer(dogView.art)
+        stage.orderFrontRegardless()
         dog.orderFrontRegardless()
         dogView.loadFrames()
         // 뒤에 떠 있어도 움직임이 느려지지 않도록 절전 대상에서 제외. 맥의 잠자기는 허용
@@ -251,15 +258,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func step(_ count: Int) {
-        guard let area = screen()?.visibleFrame else { return }
+        guard let screen = screen() else { return }
+        let area = screen.visibleFrame
         let scale = dog.backingScaleFactor
         brain.pace = DogBrain.pace(width: dogSize.width, scale: scale)
         for _ in 0..<count {
             brain.step(area: area, width: dogSize.width, height: dogSize.height, memoOpen: panel.isVisible)
         }
         let origin = NSPoint(x: (brain.x * scale + 0.001).rounded(.down) / scale, y: (brain.y * scale + 0.001).rounded(.down) / scale)
+        // 위아래로 움직이거나 모니터가 바뀔 때만 그리는 창 이동
+        let floor = NSRect(x: screen.frame.minX - dogSize.width, y: origin.y, width: screen.frame.width + dogSize.width * 2, height: dogSize.height)
+        if stage.frame != floor { stage.setFrame(floor, display: false) }
         dogView.show(frame: brain.frame, mirrored: brain.facingLeft,
-                     shift: brain.state == .held ? .zero : CGPoint(x: brain.x - origin.x, y: brain.y - origin.y))
+                     center: CGPoint(x: brain.x - floor.minX + dogSize.width / 2, y: dogSize.height / 2))
         // 걷거나 떨어질 때만 초당 60번, 앉으면 30번, 자면 10번 갱신
         let rate: Float = brain.state == .walk || brain.state == .fall ? 60 : brain.isAsleep ? 10 : 30
         if link?.preferredFrameRateRange.preferred != rate {
@@ -303,6 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.minSize = NSSize(width: 240, height: 260)
         panel.delegate = self
         panel.onEscape = { [weak self] in self?.goBack() }
+        nav.close = { [weak self] in self?.close() }
         nav.moved = { [weak self] in self?.panelMoved = true }
         nav.showSettings = { [weak self] in
             self?.menu().popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)

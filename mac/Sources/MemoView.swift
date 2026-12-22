@@ -7,6 +7,7 @@ final class Navigation: ObservableObject {
     @Published var searchRequest = 0
     var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
     var showSettings: () -> Void = {}
+    var close: () -> Void = {}
     var moved: () -> Void = {}
 }
 
@@ -43,6 +44,9 @@ struct MemoView: View {
                 Button { nav.showSettings() } label: { Image(systemName: "gearshape") }
                     .help("설정")
                     .accessibilityLabel("설정")
+                Button { nav.close() } label: { Image(systemName: "xmark") }
+                    .help("닫기")
+                    .accessibilityLabel("닫기")
             }
             .buttonStyle(.borderless)
             .padding(12)
@@ -175,6 +179,9 @@ struct EditorView: View {
                 Button { nav.showSettings() } label: { Image(systemName: "gearshape") }
                     .help("설정")
                     .accessibilityLabel("설정")
+                Button { nav.close() } label: { Image(systemName: "xmark") }
+                    .help("닫기")
+                    .accessibilityLabel("닫기")
             }
             .buttonStyle(.borderless)
             .padding(12)
