@@ -293,7 +293,9 @@ namespace DogMemo
             row.MouseLeave += (s, e) => delete.Opacity = 0;
             DockPanel.SetDock(delete, System.Windows.Controls.Dock.Right);
             row.Children.Add(delete);
-            row.Children.Add(Flat(text, () => Open(memo)));
+            Button title = Flat(text, () => Open(memo));
+            System.Windows.Automation.AutomationProperties.SetName(title, memo.Title);
+            row.Children.Add(title);
             return row;
         }
 

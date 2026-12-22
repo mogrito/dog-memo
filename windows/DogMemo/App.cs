@@ -21,8 +21,12 @@ namespace DogMemo
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Exit += (s, e) => store.Save();
                 app.SessionEnding += (s, e) => store.Save();
+                bool failed = false;
                 app.DispatcherUnhandledException += (s, e) =>
                 {
+                    // 안내 창이 떠 있는 동안 이어지는 오류는 다시 알리지 않음
+                    if (failed) { e.Handled = true; return; }
+                    failed = true;
                     store.Save();
                     MessageBox.Show("문제가 생겨 종료합니다. 쓰던 메모는 저장했습니다.\n\n" + e.Exception.Message, "메모");
                     e.Handled = true;

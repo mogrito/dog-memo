@@ -154,10 +154,15 @@ namespace DogMemo
                 Content = floor
             };
             stage.SourceInitialized += (s, a) => AddStyle(stage, NoActivate | ToolWindow | ClickThrough);
+            stage.Closing += KeepOpen;
+            Closing += KeepOpen;
             stage.Show();
             // 모니터 주사율에 맞춘 갱신. 창을 만드는 도중에도 불리므로 그리는 창까지 띄운 뒤 시작
             CompositionTarget.Rendering += (s, a) => Tick(((RenderingEventArgs)a).RenderingTime);
         }
+
+        /// <summary>Alt+F4 로 강아지만 사라지지 않도록 막기. 설정의 종료에는 영향 없음</summary>
+        private static void KeepOpen(object sender, System.ComponentModel.CancelEventArgs e) => e.Cancel = true;
 
         private static void AddStyle(Window window, int style)
         {

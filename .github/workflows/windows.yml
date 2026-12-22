@@ -10,8 +10,6 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 15
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - name: 저장과 움직임 테스트
@@ -22,20 +20,16 @@ jobs:
         with:
           name: DogMemo
           path: out/DogMemo.exe
-      - name: 배포
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $hash = (Get-FileHash out\DogMemo.exe -Algorithm SHA256).Hash
-          gh release create $env:GITHUB_REF_NAME out/DogMemo.exe --title "메모 $env:GITHUB_REF_NAME" --notes "SHA256: $hash"
-  look:
-    name: 실행 화면 확인
+  check:
+    name: 전체 기능 확인 (${{ matrix.os }})
     needs: build
-    # windows-11-arm 은 초기 설정 화면이 전체를 덮어 캡처 불가
-    runs-on: windows-latest
-    timeout-minutes: 10
+    # 2025 는 윈도우 11, 2022 는 윈도우 10 과 같은 세대. windows-11-arm 은 초기 설정 화면이 전체를 덮어 사용 불가
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -43,9 +37,49 @@ jobs:
           name: DogMemo
           path: app
       - shell: pwsh
-        run: ./windows/look.ps1 -Exe "$pwd\app\DogMemo.exe" -Out "$pwd\shots"
+        run: ./windows/check.ps1 -Exe "$pwd\app\DogMemo.exe" -Out "$pwd\shots"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screenshots
+          name: screenshots-${{ matrix.os }}
           path: shots
+  soak:
+    name: 오래 켜 두기
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: DogMemo
+          path: app
+      - shell: pwsh
+        run: ./windows/check.ps1 -Exe "$pwd\app\DogMemo.exe" -Out "$pwd\shots" -Soak
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-soak
+          path: shots
+          if-no-files-found: ignore
+  release:
+    name: 배포
+    # 모든 확인을 통과해야 배포
+    needs: [check, soak]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-2025
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DogMemo
+          path: out
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $hash = (Get-FileHash out\DogMemo.exe -Algorithm SHA256).Hash
+          gh release create $env:GITHUB_REF_NAME out/DogMemo.exe --title "메모 $env:GITHUB_REF_NAME" --notes "SHA256: $hash"
