@@ -69,8 +69,6 @@ namespace DogMemo
             Top = brain.Y;
 
             AddTrayIcon();
-            // 모니터 주사율에 맞춘 갱신
-            CompositionTarget.Rendering += (s, e) => Tick(((RenderingEventArgs)e).RenderingTime);
         }
 
         /// <summary>작업표시줄 시계 옆 아이콘. 왼쪽 클릭은 메모 열고 닫기, 오른쪽 클릭은 설정</summary>
@@ -157,6 +155,8 @@ namespace DogMemo
             };
             stage.SourceInitialized += (s, a) => AddStyle(stage, NoActivate | ToolWindow | ClickThrough);
             stage.Show();
+            // 모니터 주사율에 맞춘 갱신. 창을 만드는 도중에도 불리므로 그리는 창까지 띄운 뒤 시작
+            CompositionTarget.Rendering += (s, a) => Tick(((RenderingEventArgs)a).RenderingTime);
         }
 
         private static void AddStyle(Window window, int style)

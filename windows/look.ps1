@@ -40,6 +40,7 @@ for ($i = 0; $clock.Elapsed.TotalSeconds -lt 25; $i++) {
     Start-Sleep -Milliseconds 60
 }
 $p.Refresh()
+if ($p.TotalProcessorTime.TotalSeconds - $cpu -lt 0.05) { throw '강아지가 멈춰 있음. 1-dog-1 화면에서 오류 창 확인' }
 Write-Host ('강아지 CPU {0:N1}%, 메모리 {1:N0}MB' -f (100 * ($p.TotalProcessorTime.TotalSeconds - $cpu) / $clock.Elapsed.TotalSeconds), ($p.PrivateMemorySize64 / 1MB))
 Stop-Process -Id $p.Id; Start-Sleep 1
 
