@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <ApplicationIcon>dog.ico</ApplicationIcon>
+    <DebugType>none</DebugType>
+    <Version>1.0.0</Version>
+    <Product>메모</Product>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\art\dog.png" LogicalName="dog.png" />
+  </ItemGroup>
+</Project>
