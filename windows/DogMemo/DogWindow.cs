@@ -31,6 +31,8 @@ namespace DogMemo
         private readonly TranslateTransform shift = new TranslateTransform();
         /// <summary>강아지를 그리는 화면 폭의 투명 창. 걷는 동안 움직이지 않고 클릭은 통과</summary>
         private Window stage;
+        private readonly Canvas floor = new Canvas();
+        private bool reopening;
         private TimeSpan last;
         private double pending;
         private readonly WF.NotifyIcon tray = new WF.NotifyIcon();
@@ -133,12 +135,24 @@ namespace DogMemo
         {
             base.OnSourceInitialized(e);
             // 눌러도 쓰던 창의 포커스를 뺏지 않고 Alt+Tab 목록에서 제외
-            const int NoActivate = 0x08000000, ToolWindow = 0x80, ClickThrough = 0x20;
+            const int NoActivate = 0x08000000, ToolWindow = 0x80;
             AddStyle(this, NoActivate | ToolWindow);
+            Closing += KeepOpen;
 
-            var floor = new Canvas();
             floor.Children.Add(image);
-            stage = new Window
+            Rect wide = StageArea(Area());
+            OpenStage(wide.Left, Top, wide.Width);
+            // 모니터 주사율에 맞춘 갱신. 창을 만드는 도중에도 불리므로 그리는 창까지 띄운 뒤 시작
+            CompositionTarget.Rendering += (s, a) => Tick(((RenderingEventArgs)a).RenderingTime);
+        }
+
+        /// <summary>그리는 창 열기. 창 폭의 한도가 만들 때의 화면 크기로 정해지므로 폭이 바뀌면 새로 만들어 교체</summary>
+        private void OpenStage(double left, double top, double width)
+        {
+            const int NoActivate = 0x08000000, ToolWindow = 0x80, ClickThrough = 0x20;
+            Window old = stage;
+            if (old != null) old.Content = null;
+            var made = new Window
             {
                 WindowStyle = WindowStyle.None,
                 AllowsTransparency = true,
@@ -150,15 +164,25 @@ namespace DogMemo
                 Focusable = false,
                 IsHitTestVisible = false,
                 WindowStartupLocation = WindowStartupLocation.Manual,
-                Left = Left, Top = Top, Width = Width, Height = Height,
+                Left = left, Top = top, Width = width, Height = Height,
                 Content = floor
             };
-            stage.SourceInitialized += (s, a) => AddStyle(stage, NoActivate | ToolWindow | ClickThrough);
-            stage.Closing += KeepOpen;
-            Closing += KeepOpen;
-            stage.Show();
-            // 모니터 주사율에 맞춘 갱신. 창을 만드는 도중에도 불리므로 그리는 창까지 띄운 뒤 시작
-            CompositionTarget.Rendering += (s, a) => Tick(((RenderingEventArgs)a).RenderingTime);
+            made.SourceInitialized += (s, a) => AddStyle(made, NoActivate | ToolWindow | ClickThrough);
+            made.Closing += KeepOpen;
+            stage = made;
+            made.Show();
+            if (old == null) return;
+            old.Closing -= KeepOpen;
+            old.Close();
+        }
+
+        /// <summary>그리는 창이 덮을 범위. 옆 모니터로 넘어가는 동안에도 보이도록 강아지 폭만큼 넓히되 전체 화면 안으로 제한</summary>
+        private Rect StageArea(Rect area)
+        {
+            double scale = DpiScale;
+            System.Drawing.Rectangle all = WF.SystemInformation.VirtualScreen;
+            double left = Math.Max(area.Left - Width, all.Left / scale), right = Math.Min(area.Right + Width, all.Right / scale);
+            return new Rect(left, area.Top, Math.Max(Width, right - left), area.Height);
         }
 
         /// <summary>Alt+F4 로 강아지만 사라지지 않도록 막기. 설정의 종료에는 영향 없음</summary>
@@ -207,9 +231,19 @@ namespace DogMemo
             mirror.ScaleX = brain.FacingLeft ? -1 : 1;
             double x = Math.Floor(brain.X * scale + 0.001) / scale, y = Math.Floor(brain.Y * scale + 0.001) / scale;
             // 위아래로 움직이거나 모니터가 바뀔 때만 그리는 창 이동
-            double left = area.Left - Width, wide = area.Width + Width * 2;
+            Rect cover = StageArea(area);
+            double left = cover.Left;
+            if (stage.Width != cover.Width && !reopening)
+            {
+                // 그리는 도중에는 창을 만들 수 없으므로 바로 다음 차례에 교체
+                reopening = true;
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    reopening = false;
+                    OpenStage(left, y, cover.Width);
+                }));
+            }
             if (stage.Left != left) stage.Left = left;
-            if (stage.Width != wide) stage.Width = wide;
             if (stage.Top != y) stage.Top = y;
             if (stage.Height != Height) stage.Height = Height;
             shift.X = brain.X - left;

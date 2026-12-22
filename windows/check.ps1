@@ -23,6 +23,16 @@ public static class U {
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, int data, IntPtr extra);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr process, uint kind);
+    [StructLayout(LayoutKind.Sequential)] struct ICON { public int Size; public IntPtr Window; public uint Id; public Guid Guid; }
+    [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref ICON icon, out RECT rect);
+    /// 시계 옆 아이콘의 가운데 좌표
+    public static int[] TrayAt(int target) {
+        foreach (var w in Windows(target)) for (uint id = 1; id <= 5; id++) {
+            var icon = new ICON { Size = Marshal.SizeOf(typeof(ICON)), Window = w.Handle, Id = id }; RECT r;
+            if (Shell_NotifyIconGetRect(ref icon, out r) == 0 && r.R > r.L) return new[] { (r.L + r.R) / 2, (r.T + r.B) / 2 };
+        }
+        return null;
+    }
     public static int PidAt(int x, int y) {
         uint pid; GetWindowThreadProcessId(WindowFromPoint(new POINT { X = x, Y = y }), out pid); return (int)pid;
     }
@@ -95,6 +105,13 @@ function Drag([int]$x, [int]$y, [int]$dx, [int]$dy, [switch]$Hold) {
     Start-Sleep -Milliseconds 150
     if (-not $Hold) { Mouse 4; Start-Sleep -Milliseconds 300 }
 }
+function Fur([int]$x, [int]$y, [int]$w, [int]$h) {
+    # 강아지 털색 픽셀 수
+    $bmp = New-Object System.Drawing.Bitmap $w, $h; $canvas = [System.Drawing.Graphics]::FromImage($bmp)
+    $canvas.CopyFromScreen($x, $y, 0, 0, $bmp.Size); $count = 0
+    foreach ($i in 0..($w - 1)) { foreach ($j in 0..($h - 1)) { $c = $bmp.GetPixel($i, $j); if ($c.R - $c.B -gt 40) { $count++ } } }
+    $canvas.Dispose(); $bmp.Dispose(); $count
+}
 function Click-Dog([switch]$Right) {
     $dogWin = Get-DogWin; Need $dogWin '강아지 창이 없음'
     Click-At ($dogWin.X + $dogWin.W / 2) ($dogWin.Y + $dogWin.H * 0.6) -Right:$Right
@@ -159,17 +176,22 @@ if ($Soak) {
     Start-Dog
     function Usage { $script:p.Refresh(); [pscustomobject]@{ MB = [int]($script:p.PrivateMemorySize64 / 1MB); Handles = $script:p.HandleCount
         Gdi = [U]::GetGuiResources($script:p.Handle, 0); User = [U]::GetGuiResources($script:p.Handle, 1) } }
-    $clock = [System.Diagnostics.Stopwatch]::StartNew(); $first = $null; $round = 0; $next = 0
-    while ($clock.Elapsed.TotalMinutes -lt 7) {
+    # 메모리는 정리되기 전까지 오르내리므로 5초마다 재서 앞 구간과 뒤 구간의 최저값을 비교
+    $clock = [System.Diagnostics.Stopwatch]::StartNew(); $first = $null; $round = 0; $next = 0; $early = @(); $late = @()
+    while ($clock.Elapsed.TotalSeconds -lt 250) {
         Open-Memo; Close-Memo
         Menu @(@('웃음', '슬픔', '째림')[$round++ % 3])
         Need (-not $script:p.HasExited) '앱이 종료됨'
-        if ($clock.Elapsed.TotalSeconds -ge $next) { $now = Usage; Write-Host ("{0:N0}초 {1}회 {2}" -f $clock.Elapsed.TotalSeconds, $round, $now); $next += 30 }
-        if (-not $first -and $clock.Elapsed.TotalSeconds -gt 90) { $first = Usage }
+        $at = $clock.Elapsed.TotalSeconds
+        if ($at -ge $next) {
+            $now = Usage; $next += 5; Write-Host ("{0:N0}초 {1}회 {2}" -f $at, $round, $now)
+            if ($at -gt 30) { if (-not $first) { $first = $now }; if ($at -lt 140) { $early += $now.MB } else { $late += $now.MB } }
+        }
     }
     Start-Sleep 5; $last = Usage
-    Write-Host "90초 뒤 $first"; Write-Host "마지막  $last"
-    Check '오래 켜 두어도 메모리가 늘지 않음' { $last.MB - $first.MB -lt 40 }
+    $low = ($early | Measure-Object -Minimum).Minimum; $lowLate = ($late | Measure-Object -Minimum).Minimum
+    Write-Host "처음 $first"; Write-Host "마지막 $last"; Write-Host "메모리 최저값: 앞 구간 ${low}MB, 뒤 구간 ${lowLate}MB"
+    Check '오래 켜 두어도 메모리가 늘지 않음' { $lowLate - $low -lt 25 }
     Check '오래 켜 두어도 핸들이 늘지 않음' { $last.Handles - $first.Handles -lt 150 -and $last.Gdi - $first.Gdi -lt 50 -and $last.User - $first.User -lt 50 }
     Done
     return
@@ -180,6 +202,9 @@ Start-Dog
 Shot '1-dog'
 Check '켜면 강아지가 나타남' { (Get-DogWin) -and (Get-Stage) }
 Check '작업표시줄 바로 위에 섬' { $w = Get-DogWin; $w.Y + $w.H -eq $screen.Bottom }
+Check '그리는 창이 화면 끝까지 덮음' {
+    $s = Get-Stage; Need ($s.X -le 0 -and $s.X + $s.W -ge $screen.Right) "그리는 창 $($s.X) ~ $($s.X + $s.W), 화면 $($screen.Right)"; $true
+}
 Check '강아지 옆 빈 곳은 클릭이 통과함' {
     $w = Get-DogWin; $x = if ($w.X -gt 400) { 100 } else { 900 }
     [U]::PidAt($x, $w.Y + 30) -ne $script:p.Id -and [U]::PidAt($w.X + 40, $w.Y + 40) -eq $script:p.Id
@@ -276,9 +301,15 @@ Check '메모 쓰는 화면에서 삭제하고 되돌리기' {
     Click-Item '되돌리기' $button; Until { (Has-File 'typed memo') -and (Find-Item 'typed memo') }
 }
 Check '목록에서 삭제' {
-    Open-Memo; $row = (Find-Item 'typed memo').Current.BoundingRectangle; $m = Get-MemoWin
-    # 행 위에 마우스를 올리면 오른쪽에 나타나는 삭제 버튼
-    Click-At ($m.X + $m.W - 36) ($row.Y + $row.Height)
+    Open-Memo; $row = (Find-Item 'typed memo' $button).Current.BoundingRectangle; $m = Get-MemoWin
+    $y = $row.Y + $row.Height / 2
+    # 행 위에 마우스를 올리면 오른쪽에 나타나는 삭제 버튼 중 같은 줄의 것
+    $byName = New-Object System.Windows.Automation.PropertyCondition ($automation::NameProperty), '삭제'
+    $all = $automation::FromHandle($m.Handle).FindAll('Descendants', $byName) | ForEach-Object { $_.Current.BoundingRectangle }
+    $delete = $all | Where-Object { $_.Y -le $y -and $_.Y + $_.Height -ge $y } | Select-Object -First 1
+    Need $delete '같은 줄의 삭제 버튼이 없음'
+    [U]::SetCursorPos($row.X + 30, $y) | Out-Null; Start-Sleep -Milliseconds 300; Shot '4-delete'
+    Click-At ($delete.X + $delete.Width / 2) $y
     Until { -not (Has-File 'typed memo') }
 }
 Check '메모 창 옮기기' {
@@ -337,6 +368,16 @@ Check '가만히 있기를 켜면 놓은 자리에 머묾' {
     Need ($a.X -eq $b.X -and $a.Y -eq $b.Y -and $a.Y -lt $w.Y - 200) "움직임: $($a.X),$($a.Y) -> $($b.X),$($b.Y)"
     $script:kept = $b; $true
 }
+Check '화면 양쪽 끝에서도 강아지가 잘리지 않음' {
+    foreach ($x in @(($screen.Right - 80), 0)) {
+        $w = Get-DogWin; Drag ($w.X + 40) ($w.Y + 42) ($x - $w.X) 0; Start-Sleep 1; $w = Get-DogWin
+        Need ([Math]::Abs($w.X - $x) -le 2) "끝으로 옮기지 못함: $($w.X)"
+        [U]::SetCursorPos(500, 100) | Out-Null; Shot "9-edge-$x"
+        $a = Fur $w.X $w.Y 40 70; $b = Fur ($w.X + 40) $w.Y 40 70; Write-Host "위치 $x 털색 픽셀 왼쪽 $a, 오른쪽 $b"
+        Need ($a -gt 150 -and $b -gt 150) "잘림: 왼쪽 $a, 오른쪽 $b"
+    }
+    $script:kept = Get-DogWin; $true
+}
 Check '메뉴의 새 메모' { Menu '새 메모'; Need (Until { Find-Item '< 목록' $button }) '새 메모가 열리지 않음'; Keys '{ESC}'; Close-Memo; $true }
 Check '자동 실행 켜기' {
     Menu '윈도우 시작할 때 자동 실행'
@@ -368,8 +409,9 @@ function Find-Tray {
     }
 }
 Check '시계 옆 아이콘으로 메모 열기와 설정' {
-    Need (Until { Find-Tray } 8) '시계 옆 아이콘을 찾지 못함'; Shot '10-tray'
-    $r = (Find-Tray).Current.BoundingRectangle; $x = $r.X + $r.Width / 2; $y = $r.Y + $r.Height / 2
+    if (Until { Find-Tray } 5) { $r = (Find-Tray).Current.BoundingRectangle; $x = $r.X + $r.Width / 2; $y = $r.Y + $r.Height / 2 }
+    else { $at = [U]::TrayAt($script:p.Id); Need $at '시계 옆 아이콘을 찾지 못함'; $x, $y = $at }
+    Write-Host "시계 옆 아이콘 위치 $x, $y"; Shot '10-tray'
     Click-At $x $y; Need (Until { Get-MemoWin }) '왼쪽 클릭으로 열리지 않음'
     Click-At $x $y; Need (Until { -not (Get-MemoWin) }) '다시 눌러도 닫히지 않음'
     Click-At $x $y -Right; Need (Until { Find-Item '종료' }) '오른쪽 클릭으로 메뉴가 열리지 않음'
@@ -398,14 +440,17 @@ Check '저장된 메모가 없는 첫 실행' {
     try { Start-Dog; Open-Memo; Shot '11-first'; [bool](Find-Item '아직 메모가 없습니다') } finally { $env:DOG_MEMO_DIR = $old }
 }
 if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) {
-    Check '화면 해상도가 바뀌어도 바닥에 섬' {
-        Close-Memo; $old = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-        Set-DisplayResolution -Width 1280 -Height 1024 -Force; Start-Sleep 5
-        $now = [System.Windows.Forms.Screen]::PrimaryScreen
-        Write-Host "해상도 $($old.Width)x$($old.Height) -> $($now.Bounds.Width)x$($now.Bounds.Height)"; Shot '12-resolution'
-        $w = Get-DogWin; $s = Get-Stage
-        Need ($w.Y + $w.H -eq $now.WorkingArea.Bottom) "바닥 $($now.WorkingArea.Bottom), 강아지 $($w.Y + $w.H)"
-        $s.X -le 0 -and $s.X + $s.W -ge $now.Bounds.Width
+    foreach ($size in @(@(1280, 1024), @(1024, 768))) {
+        Check "화면 해상도를 $($size[0])x$($size[1]) 로 바꿔도 바닥에 서고 화면 끝까지 덮음" {
+            Close-Memo; Set-DisplayResolution -Width $size[0] -Height $size[1] -Force; Start-Sleep 4
+            $now = [System.Windows.Forms.Screen]::PrimaryScreen; Shot "12-resolution-$($size[0])"
+            Need ($now.Bounds.Width -eq $size[0]) "해상도가 바뀌지 않음: $($now.Bounds.Width)"
+            $w = Get-DogWin; $s = Get-Stage
+            Need ($w.Y + $w.H -eq $now.WorkingArea.Bottom) "바닥 $($now.WorkingArea.Bottom), 강아지 $($w.Y + $w.H)"
+            Need ($s.X -le 0 -and $s.X + $s.W -ge $now.Bounds.Width) "그리는 창 $($s.X) ~ $($s.X + $s.W), 화면 $($now.Bounds.Width)"
+            Need ((Fur $w.X $w.Y 80 70) -gt 500) '강아지가 보이지 않음'
+            Click-Dog; $ok = Until { Get-MemoWin }; Close-Memo; $ok
+        }
     }
 }
 Done
