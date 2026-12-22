@@ -49,23 +49,27 @@ final class DogView: NSView {
         }
     }
 
-    /// 화면에 나올 크기로 시트를 한 번에 줄인 뒤 한 장씩 분리. 원본은 해제
+    /// 화면에 나올 크기로 한 장씩 축소. 시트를 통째로 줄이면 열마다 위치가 조금씩 어긋나 앉아 있을 때 좌우로 떨림
     private static func makeFrames(_ name: String, _ w: Int, _ h: Int) -> [CGImage] {
         let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let sheet = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
               let space = CGColorSpace(name: CGColorSpace.sRGB) else { return [] }
-        let rows = sheet.height / 189, line = w * 8 * 4
-        guard let small = CGContext(data: nil, width: w * 8, height: h * rows, bitsPerComponent: 8, bytesPerRow: line, space: space, bitmapInfo: info),
-              let from = small.data else { return [] }
-        small.interpolationQuality = .high
-        small.draw(sheet, in: CGRect(x: 0, y: 0, width: w * 8, height: h * rows))
-        return (0..<DogBrain.frameCount).compactMap { i in
-            guard let one = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: info),
-                  let to = one.data else { return nil }
-            for y in 0..<h { memcpy(to + y * w * 4, from + (i / 8 * h + y) * line + i % 8 * w * 4, w * 4) }
-            return one.makeImage()
+        // 한 장마다 원본을 다시 풀지 않도록 한 번만 풀어 두기
+        let line = sheet.width * 4, cellW = sheet.width / 8, cellH = 189
+        guard let full = CGContext(data: nil, width: sheet.width, height: sheet.height, bitsPerComponent: 8, bytesPerRow: line, space: space, bitmapInfo: info),
+              let from = full.data else { return [] }
+        full.draw(sheet, in: CGRect(x: 0, y: 0, width: sheet.width, height: sheet.height))
+        return withExtendedLifetime(full) {
+            (0..<DogBrain.frameCount).compactMap { i in
+                guard let cell = CGContext(data: from + i / 8 * cellH * line + i % 8 * cellW * 4, width: cellW, height: cellH,
+                                           bitsPerComponent: 8, bytesPerRow: line, space: space, bitmapInfo: info)?.makeImage(),
+                      let one = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: info) else { return nil }
+                one.interpolationQuality = .high
+                one.draw(cell, in: CGRect(x: 0, y: 0, width: w, height: h))
+                return one.makeImage()
+            }
         }
     }
 
