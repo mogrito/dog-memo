@@ -408,10 +408,31 @@ function Find-Tray {
         if ($bar) { foreach ($item in $bar.FindAll('Descendants', $byButton)) { if ($item.Current.Name.Trim() -eq '메모' -and $item.Current.BoundingRectangle.Width -gt 0) { return $item } } }
     }
 }
+function Find-TrayPicture {
+    # 작업표시줄 오른쪽 300픽셀에서 강아지 털색이 가장 많이 모인 16픽셀 폭의 가운데
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $left = $b.Width - 300; $tall = $b.Height - $screen.Bottom
+    $bmp = New-Object System.Drawing.Bitmap 300, $tall; $canvas = [System.Drawing.Graphics]::FromImage($bmp)
+    $canvas.CopyFromScreen($left, $screen.Bottom, 0, 0, $bmp.Size); $columns = @()
+    foreach ($i in 0..299) { $n = 0; foreach ($j in 0..($tall - 1)) { $c = $bmp.GetPixel($i, $j); if ($c.R - $c.B -gt 40) { $n++ } }; $columns += $n }
+    $canvas.Dispose(); $bmp.Dispose(); $best = 0; $at = 0
+    foreach ($i in 0..284) { $sum = ($columns[$i..($i + 15)] | Measure-Object -Sum).Sum; if ($sum -gt $best) { $best = $sum; $at = $i } }
+    if ($best -gt 90) { return @(($left + $at + 8), ($screen.Bottom + [int]($tall / 2))) }
+}
+function Find-TrayPoint {
+    # 윈도우가 위치를 알려 주지 않을 때가 있어 10초 동안 다시 확인한 뒤 화면에서 찾기
+    $script:trayAt = $null
+    Until {
+        $item = Find-Tray
+        if ($item) { $r = $item.Current.BoundingRectangle; $script:trayAt = @(($r.X + $r.Width / 2), ($r.Y + $r.Height / 2)); $script:trayHow = '이름' }
+        else { $script:trayAt = [U]::TrayAt($script:p.Id); $script:trayHow = '윈도우 조회' }
+        $script:trayAt
+    } 10 | Out-Null
+    if (-not $script:trayAt) { $script:trayAt = Find-TrayPicture; $script:trayHow = '화면' }
+    $script:trayAt
+}
 Check '시계 옆 아이콘으로 메모 열기와 설정' {
-    if (Until { Find-Tray } 5) { $r = (Find-Tray).Current.BoundingRectangle; $x = $r.X + $r.Width / 2; $y = $r.Y + $r.Height / 2 }
-    else { $at = [U]::TrayAt($script:p.Id); Need $at '시계 옆 아이콘을 찾지 못함'; $x, $y = $at }
-    Write-Host "시계 옆 아이콘 위치 $x, $y"; Shot '10-tray'
+    $at = Find-TrayPoint; Need $at '시계 옆 아이콘을 찾지 못함'; $x, $y = $at
+    Write-Host "시계 옆 아이콘 위치 $x, $y ($($script:trayHow))"; Shot '10-tray'
     Click-At $x $y; Need (Until { Get-MemoWin }) '왼쪽 클릭으로 열리지 않음'
     Click-At $x $y; Need (Until { -not (Get-MemoWin) }) '다시 눌러도 닫히지 않음'
     Click-At $x $y -Right; Need (Until { Find-Item '종료' }) '오른쪽 클릭으로 메뉴가 열리지 않음'
