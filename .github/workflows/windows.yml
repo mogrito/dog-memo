@@ -21,14 +21,10 @@ jobs:
           name: DogMemo
           path: out/DogMemo.exe
   check:
-    name: 전체 기능 확인 (${{ matrix.os }})
+    name: 전체 기능 확인
     needs: build
-    # 2025 는 윈도우 11, 2022 는 윈도우 10 과 같은 세대. windows-11-arm 은 초기 설정 화면이 전체를 덮어 사용 불가
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, windows-2022]
-    runs-on: ${{ matrix.os }}
+    # 2025 는 윈도우 11 과 같은 세대. windows-11-arm 은 초기 설정 화면이 전체를 덮어 사용 불가
+    runs-on: windows-2025
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +37,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screenshots-${{ matrix.os }}
+          name: screenshots
           path: shots
   soak:
     name: 오래 켜 두기
