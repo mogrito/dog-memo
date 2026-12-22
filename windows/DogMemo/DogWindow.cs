@@ -32,6 +32,8 @@ namespace DogMemo
         /// <summary>강아지를 그리는 화면 폭의 투명 창. 걷는 동안 움직이지 않고 클릭은 통과</summary>
         private Window stage;
         private readonly Canvas floor = new Canvas();
+        /// <summary>그리는 창을 열 때 요청한 폭. 창에서 다시 읽은 값은 배율에 따라 끝자리가 달라 비교에 쓰지 않음</summary>
+        private double stageWidth;
         private bool reopening;
         private TimeSpan last;
         private double pending;
@@ -170,6 +172,7 @@ namespace DogMemo
             made.SourceInitialized += (s, a) => AddStyle(made, NoActivate | ToolWindow | ClickThrough);
             made.Closing += KeepOpen;
             stage = made;
+            stageWidth = width;
             made.Show();
             if (old == null) return;
             old.Closing -= KeepOpen;
@@ -194,6 +197,9 @@ namespace DogMemo
             IntPtr handle = new WindowInteropHelper(window).Handle;
             SetWindowLong(handle, ExStyle, GetWindowLong(handle, ExStyle) | style);
         }
+
+        /// <summary>화면 배율을 곱하고 나누며 생기는 끝자리 차이를 무시한 비교</summary>
+        private static bool Near(double a, double b) => Math.Abs(a - b) < 0.01;
 
         private double DpiScale => VisualTreeHelper.GetDpi(this).DpiScaleX;
 
@@ -233,7 +239,7 @@ namespace DogMemo
             // 위아래로 움직이거나 모니터가 바뀔 때만 그리는 창 이동
             Rect cover = StageArea(area);
             double left = cover.Left;
-            if (stage.Width != cover.Width && !reopening)
+            if (!Near(stageWidth, cover.Width) && !reopening)
             {
                 // 그리는 도중에는 창을 만들 수 없으므로 바로 다음 차례에 교체
                 reopening = true;
@@ -243,11 +249,11 @@ namespace DogMemo
                     OpenStage(left, y, cover.Width);
                 }));
             }
-            if (stage.Left != left) stage.Left = left;
-            if (stage.Top != y) stage.Top = y;
-            if (stage.Height != Height) stage.Height = Height;
+            if (!Near(stage.Left, left)) stage.Left = left;
+            if (!Near(stage.Top, y)) stage.Top = y;
+            if (!Near(stage.Height, Height)) stage.Height = Height;
             shift.X = brain.X - left;
-            if (brain.State == DogState.Held || (Left == x && Top == y)) return;
+            if (brain.State == DogState.Held || (Near(Left, x) && Near(Top, y))) return;
             Left = x;
             Top = y;
             PlaceMemo();
@@ -392,7 +398,7 @@ namespace DogMemo
             LoadFrames();
         }
 
-        private MenuItem SizeItem(string title, double width) => Item(title, Width == width, () =>
+        private MenuItem SizeItem(string title, double width) => Item(title, Math.Abs(Width - width) < 2, () =>
         {
             Resize(width);
             Settings.Set("Width", width);

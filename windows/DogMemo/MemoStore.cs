@@ -96,7 +96,14 @@ namespace DogMemo
                 {
                     // 쓰는 도중 꺼져도 이전 내용이 남도록 임시 파일을 거쳐 교체
                     string path = PathOf(memo), temp = path + ".tmp";
-                    File.WriteAllText(temp, memo.Text, new UTF8Encoding(true));
+                    using (var file = new FileStream(temp, FileMode.Create, FileAccess.Write))
+                    using (var writer = new StreamWriter(file, new UTF8Encoding(true)))
+                    {
+                        writer.Write(memo.Text);
+                        writer.Flush();
+                        // 전원이 갑자기 꺼져도 빈 파일로 바뀌지 않도록 디스크까지 기록한 뒤 교체
+                        file.Flush(true);
+                    }
                     if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path);
                     memo.Dirty = false;
                 });
