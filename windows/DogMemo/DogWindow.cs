@@ -7,7 +7,6 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Threading;
 using WF = System.Windows.Forms;
 
 namespace DogMemo
@@ -22,15 +21,21 @@ namespace DogMemo
         private readonly MemoStore store;
         private readonly DogBrain brain = new DogBrain();
         private readonly MemoWindow memo;
-        private readonly BitmapSource[] frames = new BitmapSource[24];
+        private readonly BitmapSource[] frames = new BitmapSource[DogBrain.FrameCount];
         private readonly Image image = new Image { Stretch = Stretch.Fill };
         private readonly ScaleTransform mirror = new ScaleTransform(1, 1);
-        private readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Render);
+        /// <summary>창이 놓인 픽셀과 실제 위치의 차이. 1픽셀보다 작은 이동 표현</summary>
+        private readonly TranslateTransform shift = new TranslateTransform();
+        private TimeSpan last;
+        private double pending;
         private readonly WF.NotifyIcon tray = new WF.NotifyIcon();
         private System.Drawing.Point startMouse;
         private Point startOrigin;
         private bool pressed, dragging;
         private int shown = -1;
+        private static readonly string[][] Faces = { new[] { "웃음", "smile" }, new[] { "슬픔", "sad" }, new[] { "째림", "glare" } };
+        /// <summary>고른 표정의 Faces 순서</summary>
+        private int face = Math.Max(0, Math.Min(Faces.Length - 1, (int)Settings.Get("Face", 0)));
 
         public DogWindow(MemoStore store)
         {
@@ -45,9 +50,8 @@ namespace DogMemo
             ShowInTaskbar = false;
             ShowActivated = false;
             WindowStartupLocation = WindowStartupLocation.Manual;
-            LoadFrames();
             image.RenderTransformOrigin = new Point(0.5, 0.5);
-            image.RenderTransform = mirror;
+            image.RenderTransform = new TransformGroup { Children = { mirror, shift } };
             RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
             Content = image;
             Resize(Settings.Get("Width", 80));
@@ -60,9 +64,8 @@ namespace DogMemo
             Top = brain.Y;
 
             AddTrayIcon();
-            timer.Interval = TimeSpan.FromMilliseconds(33);
-            timer.Tick += (s, e) => Step();
-            timer.Start();
+            // 모니터 주사율에 맞춘 갱신
+            CompositionTarget.Rendering += (s, e) => Tick(((RenderingEventArgs)e).RenderingTime);
         }
 
         /// <summary>작업표시줄 시계 옆 아이콘. 왼쪽 클릭은 메모 열고 닫기, 오른쪽 클릭은 설정</summary>
@@ -80,17 +83,29 @@ namespace DogMemo
             Application.Current.Exit += (s, e) => tray.Dispose();
         }
 
+        /// <summary>화면에 나올 크기로 줄인 그림만 메모리에 보관하고 원본은 해제</summary>
         private void LoadFrames()
         {
-            using (Stream stream = typeof(DogWindow).Assembly.GetManifestResourceStream("dog.png"))
+            double scale = DpiScale;
+            int w = (int)Math.Round(Width * scale), h = (int)Math.Round(Height * scale), stride = w * 4;
+            using (Stream stream = typeof(DogWindow).Assembly.GetManifestResourceStream("dog-" + Faces[face][1] + ".png"))
             {
                 BitmapSource sheet = BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                var pixels = new byte[stride * h];
                 for (int i = 0; i < frames.Length; i++)
                 {
-                    frames[i] = new CroppedBitmap(sheet, new Int32Rect(i % 8 * 288, i / 8 * 252, 288, 252));
+                    var visual = new DrawingVisual();
+                    RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
+                    using (DrawingContext canvas = visual.RenderOpen())
+                        canvas.DrawImage(new CroppedBitmap(sheet, new Int32Rect(i % 8 * 216, i / 8 * 189, 216, 189)), new Rect(0, 0, w, h));
+                    var target = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+                    target.Render(visual);
+                    target.CopyPixels(pixels, stride, 0);
+                    frames[i] = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, pixels, stride);
                     frames[i].Freeze();
                 }
             }
+            shown = -1;
         }
 
         protected override void OnSourceInitialized(EventArgs e)
@@ -102,7 +117,7 @@ namespace DogMemo
             SetWindowLong(handle, ExStyle, GetWindowLong(handle, ExStyle) | NoActivate | ToolWindow);
         }
 
-        private double DpiScale => PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1;
+        private double DpiScale => VisualTreeHelper.GetDpi(this).DpiScaleX;
 
         /// <summary>강아지가 있는 모니터의 작업 영역</summary>
         private Rect Area()
@@ -113,19 +128,36 @@ namespace DogMemo
             return new Rect(r.X / scale, r.Y / scale, r.Width / scale, r.Height / scale);
         }
 
-        private void Step()
+        private void Tick(TimeSpan now)
+        {
+            // 주사율과 상관없이 초당 60번 진행. 절전 뒤에는 건너뛰기
+            pending += Math.Min((now - last).TotalSeconds, 0.1) * 60;
+            last = now;
+            int count = (int)Math.Max(0, pending + 0.25);
+            pending -= count;
+            if (count > 0) Step(count);
+        }
+
+        private void Step(int count)
         {
             Rect area = Area();
-            brain.Step(area.Left, area.Top, area.Right, area.Bottom, Width, Height, memo.IsVisible);
+            double scale = DpiScale;
+            brain.Pace = DogBrain.PaceFor(Width, scale);
+            for (int i = 0; i < count; i++)
+                brain.Step(area.Left, area.Top, area.Right, area.Bottom, Width, Height, memo.IsVisible);
             if (brain.Frame != shown)
             {
                 shown = brain.Frame;
                 image.Source = frames[shown];
             }
             mirror.ScaleX = brain.FacingLeft ? -1 : 1;
-            if (brain.State == DogState.Held || (Left == brain.X && Top == brain.Y)) return;
-            Left = brain.X;
-            Top = brain.Y;
+            double x = Math.Floor(brain.X * scale + 0.001) / scale, y = Math.Floor(brain.Y * scale + 0.001) / scale;
+            bool held = brain.State == DogState.Held;
+            shift.X = held ? 0 : brain.X - x;
+            shift.Y = held ? 0 : brain.Y - y;
+            if (held || (Left == x && Top == y)) return;
+            Left = x;
+            Top = y;
             PlaceMemo();
         }
 
@@ -133,6 +165,7 @@ namespace DogMemo
         {
             Width = width;
             Height = width * 0.875;
+            LoadFrames();
         }
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -187,6 +220,7 @@ namespace DogMemo
                 brain.SitDown();
                 SavePosition();
             }));
+            menu.Items.Add(FaceRow(menu));
             var sizes = new MenuItem { Header = "크기" };
             sizes.Items.Add(SizeItem("작게", 64));
             sizes.Items.Add(SizeItem("보통", 80));
@@ -205,11 +239,63 @@ namespace DogMemo
             menu.IsOpen = true;
         }
 
-        private static MenuItem Item(string title, bool check, Action action)
+        private static MenuItem Item(object title, bool check, Action action)
         {
             var item = new MenuItem { Header = title, IsChecked = check };
             item.Click += (s, e) => action();
             return item;
+        }
+
+        /// <summary>표정 고르기 줄. 정면 얼굴을 나란히 표시</summary>
+        private MenuItem FaceRow(ContextMenu menu)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            row.Children.Add(new TextBlock { Text = "표정", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0) });
+            for (int i = 0; i < Faces.Length; i++) row.Children.Add(FaceButton(menu, i));
+            // 키보드 선택은 다음 표정으로 전환
+            return Item(row, false, () => ChangeFace((face + 1) % Faces.Length));
+        }
+
+        private Button FaceButton(ContextMenu menu, int index)
+        {
+            string name = Faces[index][0];
+            var source = new BitmapImage();
+            using (Stream stream = typeof(DogWindow).Assembly.GetManifestResourceStream("face-" + Faces[index][1] + ".png"))
+            {
+                source.BeginInit();
+                source.CacheOption = BitmapCacheOption.OnLoad;
+                source.StreamSource = stream;
+                source.EndInit();
+            }
+            var picture = new Image { Source = source, Width = 46, Height = 46 };
+            RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
+            bool selected = face == index;
+            var content = new StackPanel();
+            content.Children.Add(picture);
+            content.Children.Add(new TextBlock { Text = name, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center });
+            var button = new Button
+            {
+                Content = content,
+                Margin = new Thickness(0, 2, 6, 2),
+                Padding = new Thickness(2),
+                BorderThickness = new Thickness(2),
+                BorderBrush = selected ? SystemColors.HighlightBrush : Brushes.Transparent,
+                Background = Brushes.Transparent
+            };
+            System.Windows.Automation.AutomationProperties.SetName(button, name);
+            button.Click += (s, e) =>
+            {
+                menu.IsOpen = false;
+                ChangeFace(index);
+            };
+            return button;
+        }
+
+        private void ChangeFace(int index)
+        {
+            face = index;
+            Settings.Set("Face", index);
+            LoadFrames();
         }
 
         private MenuItem SizeItem(string title, double width) => Item(title, Width == width, () =>
@@ -240,7 +326,8 @@ namespace DogMemo
         /// <summary>강아지 옆 빈 공간이 넓은 쪽에 메모 창 배치</summary>
         private void PlaceMemo()
         {
-            if (!memo.IsVisible) return;
+            // 직접 옮긴 창은 닫을 때까지 그 자리 유지
+            if (!memo.IsVisible || memo.Moved) return;
             Rect area = Area();
             bool onLeft = Left + Width / 2 > area.Left + area.Width / 2;
             memo.Left = onLeft ? Left - memo.Width - 6 : Left + Width + 6;

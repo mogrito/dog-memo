@@ -25,7 +25,22 @@ function Start-Dog([string[]]$Options) {
 (New-Object -ComObject Shell.Application).MinimizeAll()
 Start-Sleep 2
 $p = Start-Dog
-1..4 | ForEach-Object { Shot "1-dog-$_"; Start-Sleep 3 }
+Shot '1-dog-1'
+# 움직이는 모습을 영상으로 만들 연속 화면
+New-Item -ItemType Directory -Force "$Out\frames" | Out-Null
+$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$cpu = $p.TotalProcessorTime.TotalSeconds
+$clock = [System.Diagnostics.Stopwatch]::StartNew()
+for ($i = 0; $clock.Elapsed.TotalSeconds -lt 25; $i++) {
+    $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    $canvas = [System.Drawing.Graphics]::FromImage($bmp)
+    $canvas.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+    $bmp.Save("$Out\frames\$($clock.ElapsedMilliseconds.ToString('00000')).jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
+    $canvas.Dispose(); $bmp.Dispose()
+    Start-Sleep -Milliseconds 60
+}
+$p.Refresh()
+Write-Host ('강아지 CPU {0:N1}%, 메모리 {1:N0}MB' -f (100 * ($p.TotalProcessorTime.TotalSeconds - $cpu) / $clock.Elapsed.TotalSeconds), ($p.PrivateMemorySize64 / 1MB))
 Stop-Process -Id $p.Id; Start-Sleep 1
 
 # 윈도우 11 은 새 아이콘을 숨김 목록에 넣으므로 시계 옆에 항상 보이도록 설정
@@ -46,4 +61,36 @@ $gear.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invo
 Start-Sleep 2
 Shot '3-settings'
 if ($p.HasExited) { throw '설정을 열다가 앱이 종료됨' }
+# 설정에서 째림 표정을 눌러 실제로 바뀌는지 확인
+$byFace = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), '째림'
+$face = $null
+foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $byId)) {
+    if (-not $face) { $face = $w.FindFirst('Descendants', $byFace) }
+}
+if (-not $face) { throw '표정 아이콘을 찾지 못함' }
+$face.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+Start-Sleep 3
+if ($p.HasExited -or (Get-ItemProperty 'HKCU:\Software\DogMemo').Face -ne 2) { throw '표정이 바뀌지 않음' }
+Shot '5-face'
+Stop-Process -Id $p.Id; Start-Sleep 1
+
+# 시계 옆 숨김 목록을 펼친 모습
+$p = Start-Dog
+$root = [System.Windows.Automation.AutomationElement]::RootElement
+$bar = $root.FindFirst('Children', (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ClassNameProperty), 'Shell_TrayWnd'))
+$isButton = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Button)
+foreach ($b in $bar.FindAll('Descendants', $isButton)) {
+    Write-Host "작업표시줄 버튼: $($b.Current.Name)"
+    if ($b.Current.Name -like '*Hidden Icons*') {
+        $pattern = $null
+        if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke() }
+        elseif ($b.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle() }
+        elseif ($b.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) { $pattern.Expand() }
+        Start-Sleep 2
+    }
+}
+Shot '4-tray'
 Stop-Process -Id $p.Id
+
+# 다른 화면에 가려 앱이 찍히지 않은 경우 실패 처리
+if ((Get-FileHash "$Out\1-dog-1.png").Hash -eq (Get-FileHash "$Out\2-memo.png").Hash) { throw '앱이 다른 화면에 가려짐' }

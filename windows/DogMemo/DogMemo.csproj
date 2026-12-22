@@ -11,7 +11,12 @@
     <Product>메모</Product>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="..\..\art\dog.png" LogicalName="dog.png" />
+    <EmbeddedResource Include="..\..\art\dog-smile.png" LogicalName="dog-smile.png" />
+    <EmbeddedResource Include="..\..\art\face-smile.png" LogicalName="face-smile.png" />
+    <EmbeddedResource Include="..\..\art\dog-sad.png" LogicalName="dog-sad.png" />
+    <EmbeddedResource Include="..\..\art\face-sad.png" LogicalName="face-sad.png" />
+    <EmbeddedResource Include="..\..\art\dog-glare.png" LogicalName="dog-glare.png" />
+    <EmbeddedResource Include="..\..\art\face-glare.png" LogicalName="face-glare.png" />
     <EmbeddedResource Include="dog.ico" LogicalName="dog.ico" />
   </ItemGroup>
 </Project>

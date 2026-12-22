@@ -5,7 +5,8 @@ APP=build/DogMemo.app
 SET=build/AppIcon.iconset
 mkdir -p $APP/Contents/MacOS $APP/Contents/Resources $SET
 cp Info.plist $APP/Contents/Info.plist
-cp ../art/dog.png $APP/Contents/Resources/dog.png
+rm -f $APP/Contents/Resources/*.png
+cp ../art/dog-*.png ../art/face-*.png $APP/Contents/Resources/
 for n in 16 32 128 256 512; do
   sips -z $n $n ../art/icon.png --out $SET/icon_${n}x${n}.png >/dev/null
   sips -z $((n * 2)) $((n * 2)) ../art/icon.png --out $SET/icon_${n}x${n}@2x.png >/dev/null

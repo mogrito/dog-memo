@@ -24,6 +24,7 @@ namespace DogMemo
         };
         private Memo open;
         private string query = "";
+        public bool Moved { get; private set; }
         private TextBox searchBox;
         public Action<UIElement> SettingsRequested = target => { };
 
@@ -72,6 +73,7 @@ namespace DogMemo
         public void HideMemo()
         {
             open = null;
+            Moved = false;
             query = "";
             Tidy();
             Hide();
@@ -168,7 +170,14 @@ namespace DogMemo
 
         private void Header(UIElement left, UIElement right)
         {
-            var bar = new DockPanel { Margin = new Thickness(8, 8, 8, 6), LastChildFill = false };
+            var bar = new DockPanel { LastChildFill = false };
+            // 머리글을 끌어 창 이동. 투명 배경이 있어야 빈 곳에서도 마우스 인식
+            var handle = new Border { Background = Brushes.Transparent, Padding = new Thickness(8, 8, 8, 6), Child = bar };
+            handle.MouseLeftButtonDown += (s, e) =>
+            {
+                Moved = true;
+                if (e.ButtonState == MouseButtonState.Pressed) DragMove();
+            };
             DockPanel.SetDock(left, System.Windows.Controls.Dock.Left);
             DockPanel.SetDock(right, System.Windows.Controls.Dock.Right);
             Button gear = null;
@@ -181,7 +190,7 @@ namespace DogMemo
             bar.Children.Add(gear);
             bar.Children.Add(left);
             bar.Children.Add(right);
-            Dock(bar, System.Windows.Controls.Dock.Top);
+            Dock(handle, System.Windows.Controls.Dock.Top);
             Dock(new Border { Height = 1, Background = Line }, System.Windows.Controls.Dock.Top);
         }
 

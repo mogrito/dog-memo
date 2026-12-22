@@ -44,14 +44,22 @@ static class Program
         {
             dog.Step(100, 50, 1100, 750, 80, 70, false);
             seen.Add(dog.State);
-            inside &= dog.X >= 100 && dog.X <= 1020 && dog.Y == 680 && dog.Frame >= 0 && dog.Frame < 24;
+            inside &= dog.X >= 100 && dog.X <= 1020 && dog.Y == 680 && dog.Frame >= 0 && dog.Frame < DogBrain.FrameCount;
         }
         Check(seen.Count == 3 && inside, "걷기, 앉기, 잠자기와 화면 안 이동");
         dog.PickUp(); dog.Y = 200; dog.Drop();
-        for (int i = 0; i < 60; i++) dog.Step(100, 50, 1100, 750, 80, 70, false);
+        for (int i = 0; i < 120; i++) dog.Step(100, 50, 1100, 750, 80, 70, false);
         Check(dog.Y == 680, "놓으면 바닥으로 착지");
         double x = dog.X;
         for (int i = 0; i < 5000; i++) dog.Step(100, 50, 1100, 750, 80, 70, true);
         Check(dog.X == x && dog.State == DogState.Sit, "메모를 열면 앉아서 대기");
+        bool steady = true;
+        foreach (double width in new[] { 64.0, 80, 104 })
+            foreach (double scale in new[] { 1, 1.25, 1.5, 2 })
+            {
+                double ticks = 1 / (DogBrain.PaceFor(width, scale) * scale);
+                steady &= Math.Abs(ticks - Math.Round(ticks)) < 1e-9 && ticks >= 1;
+            }
+        Check(steady, "떨림 없는 걸음 간격");
     }
 }

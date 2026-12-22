@@ -19,30 +19,65 @@ final class DogView: NSView {
     override func accessibilityLabel() -> String? { "메모 열기" }
     override func accessibilityPerformPress() -> Bool { onClick(); return true }
 
-    private static let sheet: CGImage? = {
-        guard let url = Bundle.main.url(forResource: "dog", withExtension: "png"),
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
-    }()
+    private let art = CALayer()
+    private var frames: [CGImage] = []
+    static let faces = [("웃음", "smile"), ("슬픔", "sad"), ("째림", "glare")]
+    /// 고른 표정의 faces 순서
+    var face = 0 { didSet { if face != oldValue { frames = []; loadFrames() } } }
     private var frameIndex = 0
     private var mirrored = false
+    /// 창이 놓인 픽셀과 실제 위치의 차이. 1픽셀보다 작은 이동 표현
+    private var shift = CGPoint.zero
 
-    func show(frame: Int, mirrored: Bool) {
-        guard frame != frameIndex || mirrored != self.mirrored else { return }
-        frameIndex = frame
-        self.mirrored = mirrored
-        needsDisplay = true
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.addSublayer(art)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// 화면에 나올 크기로 줄인 그림만 메모리에 보관하고 원본은 해제
+    func loadFrames() {
+        let scale = window?.backingScaleFactor ?? 2
+        let w = Int(bounds.width * scale), h = Int(bounds.height * scale)
+        guard w != frames.first?.width,
+              let url = Bundle.main.url(forResource: "dog-" + Self.faces[face].1, withExtension: "png"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let sheet = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return }
+        frames = (0..<DogBrain.frameCount).compactMap { i in
+            guard let cell = sheet.cropping(to: CGRect(x: i % 8 * 216, y: i / 8 * 189, width: 216, height: 189)),
+                  let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+            context.interpolationQuality = .high
+            context.draw(cell, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return context.makeImage()
+        }
+        update()
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext,
-              let image = Self.sheet?.cropping(to: CGRect(x: frameIndex % 8 * 288, y: frameIndex / 8 * 252, width: 288, height: 252)) else { return }
-        context.interpolationQuality = .high
-        if mirrored {
-            context.translateBy(x: bounds.width, y: 0)
-            context.scaleBy(x: -1, y: 1)
-        }
-        context.draw(image, in: bounds)
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        loadFrames()
+    }
+
+    func show(frame: Int, mirrored: Bool, shift: CGPoint) {
+        guard frame != frameIndex || mirrored != self.mirrored || shift != self.shift else { return }
+        self.shift = shift
+        frameIndex = frame
+        self.mirrored = mirrored
+        update()
+    }
+
+    private func update() {
+        guard frames.indices.contains(frameIndex) else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        art.setAffineTransform(.identity)
+        art.frame = bounds.offsetBy(dx: shift.x, dy: shift.y)
+        art.contents = frames[frameIndex]
+        art.setAffineTransform(CGAffineTransform(scaleX: mirrored ? -1 : 1, y: 1))
+        CATransaction.commit()
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -118,10 +153,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }()
     private static func size(width: CGFloat) -> NSSize { NSSize(width: width, height: width * 0.875) }
     private var brain = DogBrain(x: 0, y: 0)
-    private var timer: Timer?
+    private var link: CADisplayLink?
+    private var activity: NSObjectProtocol?
+    private var lastTime = 0.0, pending = 0.0
     private var dog: NSPanel!
     private var dogView: DogView!
     private var panel: MemoPanel!
+    private var panelMoved = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         makePanel()
@@ -157,6 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         float(dog)
         dog.hasShadow = false
         dogView = DogView(frame: NSRect(origin: .zero, size: dogSize))
+        dogView.face = min(max(UserDefaults.standard.integer(forKey: "face"), 0), DogView.faces.count - 1)
         dogView.onClick = { [weak self] in self?.toggle() }
         dogView.onPickUp = { [weak self] in self?.brain.pickUp() }
         dogView.onMove = { [weak self] in
@@ -172,17 +211,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         dogView.makeMenu = { [weak self] in self?.menu() ?? NSMenu() }
         dog.contentView = dogView
         dog.orderFrontRegardless()
-        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.step() }
-        timer.tolerance = 0.005
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        dogView.loadFrames()
+        // 뒤에 떠 있어도 움직임이 느려지지 않도록 절전 대상에서 제외. 맥의 잠자기는 허용
+        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "강아지 움직임")
+        // 모니터 주사율에 맞춘 갱신
+        let link = dogView.displayLink(target: self, selector: #selector(tick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
+        link.add(to: .main, forMode: .common)
+        self.link = link
     }
 
-    private func step() {
+    @objc private func tick(_ link: CADisplayLink) {
+        // 주사율과 상관없이 초당 60번 진행. 절전 뒤에는 건너뛰기
+        pending += min(link.timestamp - lastTime, 0.2) * 60
+        lastTime = link.timestamp
+        let count = Int(max(0, pending + 0.25))
+        pending -= Double(count)
+        if count > 0 { step(count) }
+    }
+
+    private func step(_ count: Int) {
         guard let area = screen()?.visibleFrame else { return }
-        brain.step(area: area, width: dogSize.width, height: dogSize.height, memoOpen: panel.isVisible)
-        dogView.show(frame: brain.frame, mirrored: brain.facingLeft)
-        let origin = NSPoint(x: brain.x.rounded(), y: brain.y.rounded())
+        let scale = dog.backingScaleFactor
+        brain.pace = DogBrain.pace(width: dogSize.width, scale: scale)
+        for _ in 0..<count {
+            brain.step(area: area, width: dogSize.width, height: dogSize.height, memoOpen: panel.isVisible)
+        }
+        let origin = NSPoint(x: (brain.x * scale + 0.001).rounded(.down) / scale, y: (brain.y * scale + 0.001).rounded(.down) / scale)
+        dogView.show(frame: brain.frame, mirrored: brain.facingLeft,
+                     shift: brain.state == .held ? .zero : CGPoint(x: brain.x - origin.x, y: brain.y - origin.y))
+        // 걷거나 떨어질 때만 초당 60번, 앉으면 30번, 자면 10번 갱신
+        let rate: Float = brain.state == .walk || brain.state == .fall ? 60 : brain.isAsleep ? 10 : 30
+        if link?.preferredFrameRateRange.preferred != rate {
+            link?.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
+        }
         if brain.state != .held, origin != dog.frame.origin {
             dog.setFrameOrigin(origin)
             if panel.isVisible { placePanel() }
@@ -197,10 +259,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         dogSize = Self.size(width: CGFloat(sender.tag))
         UserDefaults.standard.set(Double(sender.tag), forKey: "dogWidth")
         dog.setFrame(NSRect(origin: dog.frame.origin, size: dogSize), display: true)
-        dogView.needsDisplay = true
+        dogView.loadFrames()
         if panel.isVisible { placePanel() }
     }
 
+    private func changeFace(_ face: Int) {
+        dogView.face = face
+        UserDefaults.standard.set(face, forKey: "face")
+    }
     @objc private func toggleStill() {
         brain.stayStill.toggle()
         UserDefaults.standard.set(brain.stayStill, forKey: "stayStill")
@@ -217,6 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.minSize = NSSize(width: 240, height: 260)
         panel.delegate = self
         panel.onEscape = { [weak self] in self?.goBack() }
+        nav.moved = { [weak self] in self?.panelMoved = true }
         nav.showSettings = { [weak self] in
             self?.menu().popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
         }
@@ -240,7 +307,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// 강아지 옆 빈 공간이 넓은 쪽에 메모 창 배치
     private func placePanel() {
-        guard let area = screen()?.visibleFrame else { return }
+        // 직접 옮긴 창은 닫을 때까지 그 자리 유지
+        guard !panelMoved, let area = screen()?.visibleFrame else { return }
         let size = panel.frame.size
         let onLeft = dog.frame.midX > area.midX
         let x = onLeft ? dog.frame.minX - size.width - 8 : dog.frame.maxX + 8
@@ -259,6 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func close() {
         panel.orderOut(nil)
+        panelMoved = false
         nav.openID = nil
         nav.query = ""
         store.removeBlanks()
@@ -289,6 +358,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let still = menu.addItem(withTitle: "가만히 있기", action: #selector(toggleStill), keyEquivalent: "")
         still.target = self
         still.state = brain.stayStill ? .on : .off
+        menu.addItem(withTitle: "표정", action: nil, keyEquivalent: "").view = FaceRow(
+            faces: DogView.faces.map { ($0.0, NSImage(named: "face-" + $0.1)) },
+            selected: dogView.face) { [weak self] in self?.changeFace($0) }
         let sizes = NSMenu()
         for (title, width) in Self.widths {
             let item = sizes.addItem(withTitle: title, action: #selector(changeSize), keyEquivalent: "")

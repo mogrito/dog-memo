@@ -31,9 +31,10 @@ jobs:
           $hash = (Get-FileHash out\DogMemo.exe -Algorithm SHA256).Hash
           gh release create $env:GITHUB_REF_NAME out/DogMemo.exe --title "메모 $env:GITHUB_REF_NAME" --notes "SHA256: $hash"
   look:
-    name: 윈도우 11 화면 확인
+    name: 실행 화면 확인
     needs: build
-    runs-on: windows-11-arm
+    # windows-11-arm 은 초기 설정 화면이 전체를 덮어 캡처 불가
+    runs-on: windows-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4

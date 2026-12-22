@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 final class Navigation: ObservableObject {
@@ -6,6 +7,7 @@ final class Navigation: ObservableObject {
     @Published var searchRequest = 0
     var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
     var showSettings: () -> Void = {}
+    var moved: () -> Void = {}
 }
 
 struct MemoView: View {
@@ -33,7 +35,7 @@ struct MemoView: View {
     private var list: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("메모").font(.headline)
+                Text("메모").font(.headline).allowsHitTesting(false)
                 Spacer()
                 Button { nav.openID = store.add() } label: { Image(systemName: "square.and.pencil") }
                     .help("새 메모 (Cmd+N)")
@@ -44,6 +46,7 @@ struct MemoView: View {
             }
             .buttonStyle(.borderless)
             .padding(12)
+            .background(DragArea(moved: nav.moved))
             Divider()
             if store.memos.isEmpty {
                 VStack(spacing: 10) {
@@ -175,6 +178,7 @@ struct EditorView: View {
             }
             .buttonStyle(.borderless)
             .padding(12)
+            .background(DragArea(moved: nav.moved))
             Divider()
             TextEditor(text: Binding(get: { store.text(of: id) },
                                      set: { store.update(id, text: $0) }))
@@ -195,4 +199,21 @@ extension Color {
             ? NSColor(red: 0.17, green: 0.14, blue: 0.12, alpha: 1)
             : NSColor(red: 1, green: 0.976, blue: 0.93, alpha: 1)
     })
+}
+
+/// 끌어서 메모 창을 옮기는 머리글 영역
+struct DragArea: NSViewRepresentable {
+    let moved: () -> Void
+
+    final class DragView: NSView {
+        var moved: () -> Void = {}
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            moved()
+            window?.performDrag(with: event)
+        }
+    }
+
+    func makeNSView(context: Context) -> DragView { DragView() }
+    func updateNSView(_ view: DragView, context: Context) { view.moved = moved }
 }
