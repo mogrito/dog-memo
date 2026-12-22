@@ -16,6 +16,7 @@ namespace DogMemo
     public sealed class DogWindow : Window
     {
         [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr window, int index);
+        [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
         [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr window, int index, int value);
 
         private readonly MemoStore store;
@@ -25,6 +26,7 @@ namespace DogMemo
         private readonly Image image = new Image { Stretch = Stretch.Fill };
         private readonly ScaleTransform mirror = new ScaleTransform(1, 1);
         private readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Render);
+        private readonly WF.NotifyIcon tray = new WF.NotifyIcon();
         private System.Drawing.Point startMouse;
         private Point startOrigin;
         private bool pressed, dragging;
@@ -57,9 +59,25 @@ namespace DogMemo
             Left = brain.X;
             Top = brain.Y;
 
+            AddTrayIcon();
             timer.Interval = TimeSpan.FromMilliseconds(33);
             timer.Tick += (s, e) => Step();
             timer.Start();
+        }
+
+        /// <summary>작업표시줄 시계 옆 아이콘. 왼쪽 클릭은 메모 열고 닫기, 오른쪽 클릭은 설정</summary>
+        private void AddTrayIcon()
+        {
+            using (Stream stream = typeof(DogWindow).Assembly.GetManifestResourceStream("dog.ico"))
+                tray.Icon = new System.Drawing.Icon(stream, WF.SystemInformation.SmallIconSize);
+            tray.Text = "메모";
+            tray.MouseClick += (s, e) =>
+            {
+                if (e.Button == WF.MouseButtons.Left) Toggle();
+                else if (e.Button == WF.MouseButtons.Right) ShowMenu(this);
+            };
+            tray.Visible = true;
+            Application.Current.Exit += (s, e) => tray.Dispose();
         }
 
         private void LoadFrames()
@@ -181,6 +199,8 @@ namespace DogMemo
                 memo.HideMemo();
                 Application.Current.Shutdown();
             }));
+            // 다른 곳을 눌렀을 때 메뉴가 닫히도록 앞으로 가져오기
+            SetForegroundWindow(new WindowInteropHelper(this).Handle);
             menu.PlacementTarget = target;
             menu.IsOpen = true;
         }

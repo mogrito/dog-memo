@@ -42,7 +42,8 @@ namespace DogMemo
             ShowInTaskbar = false;
             Topmost = true;
             WindowStartupLocation = WindowStartupLocation.Manual;
-            FontFamily = new FontFamily("Malgun Gothic");
+            // 사용자가 윈도우에 설정한 글꼴 사용, 바꾸면 바로 반영
+            SetResourceReference(FontFamilyProperty, SystemFonts.MessageFontFamilyKey);
             FontSize = 13;
             Foreground = Ink;
             Content = new Border

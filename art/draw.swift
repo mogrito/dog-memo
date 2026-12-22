@@ -181,7 +181,39 @@ func cell(_ i: Int) {
     frames[i](); g.endTransparencyLayer(); g.restoreGState()
 }
 func sheet() { for i in frames.indices { at(Double(i % cols) * cellW, Double(i / cols) * cellH) { cell(i) } } }
+/// 윈도우 아이콘 파일. 작은 크기에서도 보이도록 얼굴만 그리기
+func ico(_ path: String) {
+    func le(_ v: Int, _ n: Int) -> [UInt8] { (0..<n).map { UInt8(v >> (8 * $0) & 255) } }
+    let sizes = [16, 20, 24, 32, 48, 64, 256]
+    var head = le(0, 2) + le(1, 2) + le(sizes.count, 2), images: [UInt8] = []
+    for n in sizes {
+        let c = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        g = c
+        let k = Double(n) / 42
+        c.translateBy(x: 0, y: Double(n)); c.scaleBy(x: k, y: -k)
+        at(21, 23) { front() }
+        var data: [UInt8]
+        if n == 256 {
+            data = [UInt8](NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])!)
+        } else {
+            let px = c.data!.bindMemory(to: UInt8.self, capacity: n * n * 4), mask = (n + 31) / 32 * 4 * n
+            data = le(40, 4) + le(n, 4) + le(n * 2, 4) + le(1, 2) + le(32, 2) + le(0, 4) + le(n * n * 4 + mask, 4) + le(0, 16)
+            for y in (0..<n).reversed() {
+                for x in 0..<n {
+                    let o = (y * n + x) * 4, a = Int(px[o + 3])
+                    data += [2, 1, 0].map { a == 0 ? 0 : UInt8(min(255, Int(px[o + $0]) * 255 / a)) } + [UInt8(a)]
+                }
+            }
+            data += [UInt8](repeating: 0, count: mask)
+        }
+        head += [UInt8(n % 256), UInt8(n % 256), 0, 0] + le(1, 2) + le(32, 2) + le(data.count, 4) + le(6 + 16 * sizes.count + images.count, 4)
+        images += data
+    }
+    try! Data(head + images).write(to: URL(fileURLWithPath: path))
+}
 let out = CommandLine.arguments[1]
+ico(out + "/../windows/DogMemo/dog.ico")
 render(out + "/dog.png", w: cellW * 8, h: cellH * 3, k: scale) { sheet() }
 render(out + "/icon.png", w: 96, h: 96, k: 1024 / 96) { at(4, 7) { cell(13) } }
 if CommandLine.arguments.count > 2 {

@@ -12,5 +12,6 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="..\..\art\dog.png" LogicalName="dog.png" />
+    <EmbeddedResource Include="dog.ico" LogicalName="dog.ico" />
   </ItemGroup>
 </Project>
